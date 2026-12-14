@@ -6,7 +6,7 @@ Description: |
     ## Critical quality criteria
     - ARC contains 'raw' data (e.g. raw dataset file or URL)
     - ARC assay dataset file exists
-    // - ARC run data file exists
+    - ARC run data file exists
     - Every data entity derives from a Source or Sample
     - Every data entity is annotated with at least one of Characteristic, Parameter, Factor
 MajorVersion: 1
@@ -32,9 +32,11 @@ ReleaseNotes: |
     - Upgrade ARCtrl.QueryModel dependency
     - Improve error message about missing data entities
     - Add logic to test-report ARC load failure as critical
+    - Add critical "ARC run data file exists"
 ---
 *)"""
 
+#r "nuget: ARCtrl, 3.4.0"
 #r "nuget: ARCExpect.Core, 7.0.0-alpha"
 #r "nuget: ARCtrl.QueryModel, 3.0.0-alpha.5"
 #r "nuget: Fable.SimpleHttp"
@@ -149,10 +151,42 @@ let criticalCases =
 
                         Expect.isTrue (File.Exists fullPath || Directory.Exists fullPath)
                             $"Data path '{filePath}' does not resolve to existing local file or folder and was not identified as URL"
-                }
-
+                }        // TestCase Critical: ARC assay dataset file exists
+        
         // TestCase Critical: ARC run data file exists
-        // TODO: currently not fully possible, since `GetAbsolutePathForRun` does not exist https://github.com/nfdi4plants/ARCtrl/issues/629
+        
+        for r in arc.Runs do
+            for d in r.Data |> Seq.distinctBy (fun d -> d.Name) do
+
+                let filePath = if d.FilePath = "" then d.Name else d.FilePath
+
+                testCaseAsync $"Data path '{filePath}' of run '{r.Identifier}' resolves to local file or folder or a URL" <| async {
+                    if pathIsUrl filePath then
+                        let! result = urlResolves filePath
+
+                        match result with
+                        | Resolves _ ->
+                            ()
+
+                        | HttpError statusCode ->
+                            Expect.isLessThan statusCode 300
+                                $"Url '{filePath}' in run '{r.Identifier}' returned an unsuccessful HTTP status"
+
+                        | Malformed error ->
+                            Expect.isTrue false
+                                $"Url '{filePath}' in run '{r.Identifier}' is malformed: {error}"
+
+                        | Unreachable error ->
+                            Expect.isTrue false
+                                $"Url '{filePath}' in run '{r.Identifier}' could not be reached: {error}"
+
+                    else
+                        let p = d.DataContext.Value.GetAbsolutePathForRun(r.Identifier)
+                        let fullPath = Path.Combine(arcDir, p)
+
+                        Expect.isTrue (File.Exists fullPath || Directory.Exists fullPath)
+                            $"Data path '{filePath}' does not resolve to existing local file or folder and was not identified as URL"
+                }
 
 
         for d in arc.ArcTables.Data do
@@ -174,13 +208,6 @@ let criticalCases =
 
     ]
 
-
-// let nonCriticalCases =
-//     testList "nonCriticalCases" [
-
-
-
-//     ]
 
 let criticalValidationCases =
     match loadedArc with
