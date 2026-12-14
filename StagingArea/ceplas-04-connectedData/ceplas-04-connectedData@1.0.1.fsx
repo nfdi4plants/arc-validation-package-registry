@@ -10,7 +10,7 @@ Description: |
     - ARC annotation tables are connected
 MajorVersion: 1
 MinorVersion: 0
-PatchVersion: 0
+PatchVersion: 1
 Publish: true
 Authors:
   - FullName: Dominik Brilhaus
@@ -25,12 +25,14 @@ Tags:
   - Name: ceplas
   - Name: quality-arc
 ReleaseNotes: |
-    - Release leveled validation packages.
+    - Upgrade ARCtrl.QueryModel dependency
+    - Remove obsolete protocol function now available via ARCtrl
+    - Add logic to test-report ARC load failure as critical
 ---
 *)"""
 
 #r "nuget: ARCExpect.Core, 7.0.0-alpha"
-#r "nuget: ARCtrl.QueryModel, 3.0.0-alpha.4"
+#r "nuget: ARCtrl.QueryModel, 3.0.0-alpha.5"
 #r "nuget: Fable.SimpleHttp"
 
 open ARCtrl
@@ -41,25 +43,25 @@ open System.IO
 open Fable.SimpleHttp
 open System.Text
 
-//////////////////////////// 
-// TODO to be added to ARCtrl https://github.com/nfdi4plants/ARCtrl/pull/633
-type ArcTable with
-    member this.TryGetProtocolUriColumn() =
-        this.TryGetColumnByHeader(CompositeHeader.ProtocolUri)
-////////////////////////////
-
 // Input:
 
 let arcDir = Directory.GetCurrentDirectory()
 
 ////////////////////////
 
-let arc =
-    try ARC.load arcDir with
-    | _ -> ARC(identifier = "placeholder")
+let loadedArc =
+    try
+        Ok (ARC.load arcDir)
+    with ex ->
+        Error ex.Message
 
-arc.MakeDataFilesAbsolute()
-arc.DataContextMapping()
+let arc =
+    match loadedArc with
+    | Ok arc ->
+        arc.MakeDataFilesAbsolute()
+        arc.DataContextMapping()
+        arc
+    | Error _ -> ARC(identifier = "placeholder")
 
 // Collection of all tables in the ARC together with a set of their I/O nodes
 // This is used to check whether each table contains at least one overlapping I/O with any other table
@@ -152,13 +154,20 @@ let criticalCases =
 
 //     ]
 
+let criticalValidationCases =
+    match loadedArc with
+    | Ok _ -> [criticalCases]
+    | Error message ->
+        [testCase "ARC can be loaded" <| fun _ ->
+            failtest $"Failed to load ARC from '{arcDir}': {message}"]
+
 // Execution:
 Setup.ValidationPackage(
     metadata = Setup.Metadata(
         PACKAGE_METADATA,
         AVPRIndex.Frontmatter.FrontmatterLanguage.FSharpFrontmatter
         ),
-    CriticalValidationCases = [criticalCases],
+    CriticalValidationCases = criticalValidationCases,
     NonCriticalValidationCases = []
 )
 |> Execute.ValidationPipeline(

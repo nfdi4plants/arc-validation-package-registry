@@ -42,7 +42,7 @@ Description: |
 
 MajorVersion: 1
 MinorVersion: 0
-PatchVersion: 0
+PatchVersion: 1
 Publish: true
 Authors:
   - FullName: Dominik Brilhaus
@@ -59,12 +59,13 @@ Tags:
   - Name: assay
   - Name: quality-arc
 ReleaseNotes: |
-    Release leveled validation packages.
+    - Upgrade ARCtrl.QueryModel dependency
+    - Add logic to test-report ARC load failure as critical
 ---
 *)"""
 
 #r "nuget: ARCExpect.Core, 7.0.0-alpha"
-#r "nuget: ARCtrl.QueryModel, 3.0.0-alpha.4"
+#r "nuget: ARCtrl.QueryModel, 3.0.0-alpha.5"
 #r "nuget: Fable.SimpleHttp"
 
 open ARCtrl
@@ -143,12 +144,19 @@ let arcDir = Directory.GetCurrentDirectory()
 
 ////////////////////////
 
-let arc =
-    try ARC.load arcDir with
-    | _ -> ARC(identifier = "placeholder")
+let loadedArc =
+    try
+        Ok (ARC.load arcDir)
+    with ex ->
+        Error ex.Message
 
-arc.MakeDataFilesAbsolute()
-arc.DataContextMapping()
+let arc =
+    match loadedArc with
+    | Ok arc ->
+        arc.MakeDataFilesAbsolute()
+        arc.DataContextMapping()
+        arc
+    | Error _ -> ARC(identifier = "placeholder")
 
 // Validations
 
@@ -458,14 +466,26 @@ let nonCriticalCases =
 
     ]
 
+let criticalValidationCases =
+    match loadedArc with
+    | Ok _ -> [criticalCases]
+    | Error message ->
+        [testCase "ARC can be loaded" <| fun _ ->
+            failtest $"Failed to load ARC from '{arcDir}': {message}"]
+
+let nonCriticalValidationCases =
+    match loadedArc with
+    | Ok _ -> [nonCriticalCases]
+    | Error _ -> []
+
 // Execution:
 Setup.ValidationPackage(
     metadata = Setup.Metadata(
         PACKAGE_METADATA,
         AVPRIndex.Frontmatter.FrontmatterLanguage.FSharpFrontmatter
         ),
-    CriticalValidationCases = [criticalCases],
-    NonCriticalValidationCases = [nonCriticalCases]
+    CriticalValidationCases = criticalValidationCases,
+    NonCriticalValidationCases = nonCriticalValidationCases
 )
 |> Execute.ValidationPipeline(
     basePath = arcDir
