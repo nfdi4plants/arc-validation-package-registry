@@ -39,6 +39,7 @@ Description: |
         - Every run contains a technology type
         - Every run contains a technology platform
         - Every annotation table contains some annotation column
+        - Factor columns should not contain constant values
 
 MajorVersion: 1
 MinorVersion: 0
@@ -61,6 +62,7 @@ Tags:
 ReleaseNotes: |
     - Upgrade ARCtrl.QueryModel dependency
     - Add logic to test-report ARC load failure as critical
+    - Add non-critical detection for Factor columns containing constant values
 ---
 *)"""
 
@@ -100,6 +102,44 @@ let factorCount (t : ArcTable)=
     t.Columns
     |> Seq.filter (fun c -> c.Header.isFactor)
     |> Seq.length
+
+let cellText (cell: CompositeCell) =
+    if cell.isFreeText then
+        cell.AsFreeText
+    elif cell.isTerm then
+        cell.AsTerm.NameText
+    elif cell.isUnitized then
+        let value, unit = cell.AsUnitized
+        $"""{value} {unit.NameText}"""
+    elif cell.isData then
+        cell.AsData.NameText
+    else
+        ""
+
+let constantFactorColumns (t: ArcTable) =
+    t.Columns
+    |> Seq.indexed
+    |> Seq.choose (fun (columnIndex, column) ->
+        if column.Header.isFactor then
+            let values =
+                [0 .. t.RowCount - 1]
+                |> Seq.choose (fun rowIndex ->
+                    t.GetRow rowIndex
+                    |> Seq.item columnIndex
+                    |> cellText
+                    |> fun value ->
+                        if System.String.IsNullOrWhiteSpace value then None else Some value
+                )
+                |> Seq.distinct
+                |> Seq.toList
+
+            if values.Length = 1 then
+                Some (column.Header.ToString(), values.Head)
+            else
+                None
+        else
+            None
+    )
 
 let isEmptyAnnoTable (t : ArcTable) =
     t.ISAValues
@@ -304,6 +344,14 @@ let criticalCases =
 
 let nonCriticalCases =
     testList "nonCriticalCases" [
+
+    for t in arc.ArcTables do
+        for factorHeader, value in constantFactorColumns t do
+
+            // TestCase Non-critical: Factor columns should not contain constant values
+            testCase $"Factor column '{factorHeader}' in table '{t.Name}' contains variable values" <| fun _ ->
+                Expect.isFalse true
+                    $"Factor column '{factorHeader}' in table '{t.Name}' contains constant value '{value}'. Consider using a Parameter, Characteristic, or other appropriate annotation column instead."
 
     /////////////////////////////////////////////////////////////////
     ////// ARC Study top level metadata
